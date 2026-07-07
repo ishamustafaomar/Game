@@ -5,6 +5,8 @@ procedurally generated island, battle goblins and arcane wisps, recover the
 five Ancient Crystals, and slay the Crystal Guardian that wakes when the last
 crystal is claimed.
 
+**▶ Play it now: [eldergrove-three.vercel.app](https://eldergrove-three.vercel.app)**
+
 ![Eldergrove screenshot](docs/screenshot.png)
 
 ## Play
