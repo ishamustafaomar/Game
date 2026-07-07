@@ -14,10 +14,17 @@ export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smoothstep = (t) => t * t * (3 - 2 * t);
 
-// Shortest-path interpolation between two angles (radians).
+// Shortest-path interpolation between two angles (radians). The double-mod
+// keeps the delta in (-PI, PI] for ANY input offset — JS % is a remainder
+// that keeps the dividend's sign, so a single shift only works within ±3PI.
 export function angleLerp(a, b, t) {
-  const d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  const d = ((((b - a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
   return a + d * clamp(t, 0, 1);
+}
+
+// Wrap an angle to (-PI, PI].
+export function wrapAngle(a) {
+  return ((((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
 }
 
 export function formatTime(seconds) {

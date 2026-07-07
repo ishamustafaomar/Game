@@ -10,14 +10,16 @@ export class AudioFX {
 
   init() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      this.unlock();
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     this.ctx = new AC();
+    // Safari can hand back a suspended context even inside a click handler.
+    this.unlock();
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.5;
+    this.master.gain.value = this.muted ? 0 : 0.5;
     this.master.connect(this.ctx.destination);
 
     this.sfx = this.ctx.createGain();
@@ -38,10 +40,20 @@ export class AudioFX {
     this._startMusic();
   }
 
+  // Call from any user gesture: resumes a suspended/interrupted context.
+  unlock() {
+    if (this.ctx && this.ctx.state !== 'running') {
+      const p = this.ctx.resume();
+      if (p && p.catch) p.catch(() => {});
+    }
+  }
+
   toggleMute() {
-    if (!this.ctx) return this.muted;
+    // Works before init() too — the preference is applied when the context is created.
     this.muted = !this.muted;
-    this.master.gain.setTargetAtTime(this.muted ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    if (this.ctx) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    }
     return this.muted;
   }
 
@@ -190,6 +202,13 @@ export class AudioFX {
   _scheduleMusic() {
     if (!this.ctx) return;
     const BAR = 3.6;
+    // If the timer was throttled (hidden tab, long stall), skip the missed
+    // bars instead of stacking them all at "now" as one dissonant wall.
+    if (this._nextBarAt < this.ctx.currentTime - BAR) {
+      const missed = Math.ceil((this.ctx.currentTime - this._nextBarAt) / BAR);
+      this._nextBarAt += missed * BAR;
+      this.chordIdx += missed;
+    }
     while (this._nextBarAt < this.ctx.currentTime + 1.0) {
       const t0 = Math.max(this._nextBarAt, this.ctx.currentTime + 0.02);
       const chord = this.chords[this.chordIdx % this.chords.length];

@@ -13,6 +13,16 @@ export const WATER_LEVEL = 0;
 const TERRAIN_SIZE = 360;
 const DAY_CYCLE = 200; // seconds for a full day+night
 
+// Shared crystal geometries/materials — per-crystal materials (unique emissive
+// colors) are disposed when the crystal is collected.
+const CRYSTAL_GEO = {
+  pedestal: new THREE.CylinderGeometry(0.75, 0.95, 0.6, 8),
+  gem: new THREE.OctahedronGeometry(0.55, 0),
+  beam: new THREE.CylinderGeometry(0.32, 0.6, 15, 10, 1, true),
+};
+const CRYSTAL_PEDESTAL_MAT = new THREE.MeshLambertMaterial({ color: 0x7d766a });
+const _tmpVec = new THREE.Vector3();
+
 function hash2(ix, iz) {
   const n = Math.sin(ix * 127.1 + iz * 311.7 + SEED * 74.7) * 43758.5453;
   return n - Math.floor(n);
@@ -498,16 +508,13 @@ export class World {
       const group = new THREE.Group();
       group.position.set(p.x, p.y, p.z);
 
-      const pedestal = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.75, 0.95, 0.6, 8),
-        new THREE.MeshLambertMaterial({ color: 0x7d766a })
-      );
+      const pedestal = new THREE.Mesh(CRYSTAL_GEO.pedestal, CRYSTAL_PEDESTAL_MAT);
       pedestal.position.y = 0.3;
       pedestal.castShadow = pedestal.receiveShadow = true;
       group.add(pedestal);
 
       const gem = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.55, 0),
+        CRYSTAL_GEO.gem,
         new THREE.MeshStandardMaterial({
           color: 0x0a2530,
           emissive: color,
@@ -526,7 +533,7 @@ export class World {
       group.add(light);
 
       const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.6, 15, 10, 1, true),
+        CRYSTAL_GEO.beam,
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
@@ -549,6 +556,7 @@ export class World {
         color,
         group,
         gem,
+        beam,
         light,
         collected: false,
         pos: new THREE.Vector3(p.x, p.y + 1.6, p.z),
@@ -559,7 +567,16 @@ export class World {
 
   collectCrystal(c) {
     c.collected = true;
+    // Keep the (darkened) light in the scene: changing the point-light count
+    // forces Three.js to recompile every lit material's shader.
+    c.light.getWorldPosition(_tmpVec);
+    c.group.remove(c.light);
+    c.light.intensity = 0;
+    c.light.position.copy(_tmpVec);
+    this.scene.add(c.light);
     this.scene.remove(c.group);
+    c.gem.material.dispose();
+    c.beam.material.dispose();
   }
 
   // ---- fireflies -----------------------------------------------------------------

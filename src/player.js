@@ -9,6 +9,11 @@ import { WATER_LEVEL } from './world.js';
 
 const GRAVITY = 26;
 
+// Every fireball is identical — share one geometry/material so casting
+// allocates nothing that needs disposing.
+const FIREBALL_GEO = new THREE.SphereGeometry(0.2, 10, 8);
+const FIREBALL_MAT = new THREE.MeshBasicMaterial({ color: 0xffd080 });
+
 export class Player {
   constructor(scene, world, input, fx, audio) {
     this.scene = scene;
@@ -185,18 +190,17 @@ export class Player {
 
     const origin = this.pos.clone().add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(camDir, 0.9);
     const group = new THREE.Group();
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 10, 8),
-      new THREE.MeshBasicMaterial({ color: 0xffd080 })
-    );
-    group.add(core);
+    group.add(new THREE.Mesh(FIREBALL_GEO, FIREBALL_MAT));
     group.add(makeGlowSprite(0xff8830, 1.7));
-    const light = new THREE.PointLight(0xff9040, 26, 14, 2);
-    group.add(light);
+    // Borrowed from the fixed pool (kept in the scene) so the point-light
+    // count never changes — adding/removing lights recompiles every shader.
+    const light = this.fx.lightPool.acquire(0xff9040, 26, 14);
+    if (light) light.position.copy(origin);
     group.position.copy(origin);
     this.scene.add(group);
     this.projectiles.push({
       group,
+      light,
       vel: camDir.clone().multiplyScalar(30),
       life: 2.2,
       trail: 0,
@@ -402,9 +406,11 @@ export class Player {
         this.fx.burst(p.group.position, 0xff7a20, { count: 2, speed: 0.7, life: 0.35, gravity: -1, spread: 0.3 });
       }
       const gp = p.group.position;
+      if (p.light) p.light.position.copy(gp);
       const hitGround = gp.y <= this.world.getHeight(gp.x, gp.z) + 0.15 || gp.y <= WATER_LEVEL + 0.1;
       const hitEnemy = enemies.anyWithin(gp, 1.1);
       if (p.life <= 0 || hitGround || hitEnemy) {
+        if (p.light) this.fx.lightPool.release(p.light);
         this.explodeFireball(p, enemies);
         this.scene.remove(p.group);
         this.projectiles.splice(i, 1);

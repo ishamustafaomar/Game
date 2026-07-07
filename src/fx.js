@@ -38,6 +38,7 @@ export class FX {
 
     this.rings = [];
     this.lights = [];
+    this.lightPool = new LightPool(scene, 6);
   }
 
   burst(pos, colorHex, { count = 20, speed = 5, life = 0.7, gravity = 6, spread = 1 } = {}) {
@@ -82,9 +83,9 @@ export class FX {
   }
 
   flash(pos, colorHex, { intensity = 60, distance = 16, dur = 0.25 } = {}) {
-    const light = new THREE.PointLight(colorHex, intensity, distance, 2);
+    const light = this.lightPool.acquire(colorHex, intensity, distance);
+    if (!light) return;
     light.position.copy(pos);
-    this.scene.add(light);
     this.lights.push({ light, t: 0, dur, intensity });
   }
 
@@ -132,13 +133,47 @@ export class FX {
       l.t += dt;
       const f = l.t / l.dur;
       if (f >= 1) {
-        this.scene.remove(l.light);
-        l.light.dispose();
+        this.lightPool.release(l.light);
         this.lights.splice(i, 1);
         continue;
       }
       l.light.intensity = l.intensity * (1 - f);
     }
+  }
+}
+
+// A fixed pool of PointLights that live in the scene for its whole lifetime.
+// Three.js re-compiles every lit material's shader whenever the number of
+// point lights in the scene changes, so transient lights (fireballs,
+// explosion flashes, the boss core) borrow from this constant-size pool
+// instead of being added/removed.
+export class LightPool {
+  constructor(scene, size = 6) {
+    this.slots = [];
+    for (let i = 0; i < size; i++) {
+      const light = new THREE.PointLight(0xffffff, 0, 10, 2);
+      light.position.set(0, -200, 0);
+      scene.add(light);
+      this.slots.push({ light, busy: false });
+    }
+  }
+
+  acquire(colorHex, intensity, distance) {
+    const slot = this.slots.find((s) => !s.busy);
+    if (!slot) return null; // graceful: effect simply renders without a light
+    slot.busy = true;
+    slot.light.color.set(colorHex);
+    slot.light.intensity = intensity;
+    slot.light.distance = distance;
+    return slot.light;
+  }
+
+  release(light) {
+    const slot = this.slots.find((s) => s.light === light);
+    if (!slot) return;
+    slot.busy = false;
+    light.intensity = 0;
+    light.position.set(0, -200, 0);
   }
 }
 
@@ -159,14 +194,23 @@ export function glowTexture() {
   return _glowTex;
 }
 
+// Sprite materials are cached per color so the many transient glow sprites
+// (fireballs, bolts, pickups) never leak materials — scene.remove is enough.
+// Caveat: per-sprite material tweaks (opacity/fog) are only safe for colors
+// with a single user (the sun and moon each have a unique color).
+const _glowMats = new Map();
 export function makeGlowSprite(colorHex, scale = 2) {
-  const mat = new THREE.SpriteMaterial({
-    map: glowTexture(),
-    color: colorHex,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+  let mat = _glowMats.get(colorHex);
+  if (!mat) {
+    mat = new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color: colorHex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    _glowMats.set(colorHex, mat);
+  }
   const s = new THREE.Sprite(mat);
   s.scale.set(scale, scale, 1);
   return s;

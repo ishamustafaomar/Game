@@ -3,7 +3,7 @@
 // enemies, pickups and HUD together.
 
 import * as THREE from 'three';
-import { mulberry32, clamp } from './utils.js';
+import { mulberry32, clamp, wrapAngle } from './utils.js';
 import { Input } from './input.js';
 import { AudioFX } from './audio.js';
 import { FX, makeGlowSprite } from './fx.js';
@@ -58,24 +58,24 @@ hud.showScreen('title');
 
 // ---- pickups --------------------------------------------------------------------
 
+// Shared across all drops so removal needs no dispose.
+const HEART_GEO = new THREE.OctahedronGeometry(0.26, 0);
+const HEART_MAT = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xe03030, emissiveIntensity: 1.6 });
+const MANA_GEO = new THREE.IcosahedronGeometry(0.24, 0);
+const MANA_MAT = new THREE.MeshStandardMaterial({ color: 0x000030, emissive: 0x3a7bd5, emissiveIntensity: 1.8 });
+
 function spawnPickup(type, pos) {
   const group = new THREE.Group();
   if (type === 'heart') {
-    const gem = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.26, 0),
-      new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xe03030, emissiveIntensity: 1.6 })
-    );
-    group.add(gem);
+    group.add(new THREE.Mesh(HEART_GEO, HEART_MAT));
     group.add(makeGlowSprite(0xe03030, 1.4));
   } else {
-    const gem = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.24, 0),
-      new THREE.MeshStandardMaterial({ color: 0x000030, emissive: 0x3a7bd5, emissiveIntensity: 1.8 })
-    );
-    group.add(gem);
+    group.add(new THREE.Mesh(MANA_GEO, MANA_MAT));
     group.add(makeGlowSprite(0x3a7bd5, 1.4));
   }
-  const y = world.getHeight(pos.x, pos.z);
+  // Clamp to the water surface so drops from foes killed over the shallows
+  // never sink below the (opaque) sea.
+  const y = Math.max(world.getHeight(pos.x, pos.z), 0);
   group.position.set(pos.x, y + 0.7, pos.z);
   scene.add(group);
   pickups.push({ group, type, life: 35, baseY: y + 0.7, phase: rng() * Math.PI * 2 });
@@ -123,6 +123,7 @@ enemies.onDeath = (e) => {
 };
 
 function checkCrystals() {
+  if (player.dead) return; // a corpse shouldn't collect crystals or wake the boss
   for (const c of world.crystals) {
     if (c.collected) continue;
     if (player.pos.distanceTo(c.basePos) < 2.8) {
@@ -146,11 +147,46 @@ function checkCrystals() {
 
 // ---- state transitions ---------------------------------------------------------------
 
-function requestLock() {
-  if (document.pointerLockElement !== canvas) {
-    const p = canvas.requestPointerLock();
-    if (p && p.catch) p.catch(() => {});
+// Pointer lock can be denied (iframes, permission policy) or refuse to
+// re-engage for ~1.3s after the user pressed Esc. On repeated failure the
+// game falls back to raw mouse-move look so it always stays playable.
+let lockUnavailable = false;
+let lockRetryPending = false;
+
+function enableFreeLook() {
+  lockUnavailable = true;
+  input.freeLook = true;
+}
+
+function requestLock(retryOnFail = true) {
+  if (lockUnavailable || document.pointerLockElement === canvas) return;
+  if (!canvas.requestPointerLock) {
+    enableFreeLook();
+    return;
   }
+  const onFail = () => {
+    if (!retryOnFail) {
+      enableFreeLook();
+      return;
+    }
+    if (lockRetryPending) return;
+    lockRetryPending = true;
+    setTimeout(() => {
+      lockRetryPending = false;
+      if (state === 'playing' && document.pointerLockElement !== canvas) requestLock(false);
+    }, 1400);
+  };
+  try {
+    const p = canvas.requestPointerLock();
+    if (p && p.catch) p.catch(onFail);
+  } catch {
+    onFail();
+  }
+}
+
+function pauseGame() {
+  state = 'paused';
+  hud.showScreen('pause');
 }
 
 function startGame() {
@@ -171,6 +207,7 @@ function resumeGame() {
 
 function onPlayerDeath() {
   state = 'dead';
+  shakeT = 0; // updateCamera runs with dt=0 on this screen — a pending shake would jitter forever
   audio.death();
   hud.showScreen('death');
   if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -178,6 +215,8 @@ function onPlayerDeath() {
 
 function onVictory() {
   state = 'victory';
+  shakeT = 0;
+  victoryDelay = -1;
   audio.victory();
   hud.setVictoryStats(gameTime, player.level, kills);
   hud.showScreen('victory');
@@ -197,17 +236,41 @@ canvas.addEventListener('click', () => {
   if (state === 'playing') requestLock();
 });
 
-document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement !== canvas && state === 'playing') {
-    state = 'paused';
-    hud.showScreen('pause');
+// When pointer lock is expected but currently off, a canvas click is a
+// "re-capture the mouse" gesture — swallow the attack it would trigger.
+// (Registered after Input's own mousedown listener, so it runs second.)
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button === 0 && state === 'playing' && !lockUnavailable && document.pointerLockElement !== canvas) {
+    input.buttons.delete(0);
   }
 });
 
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement !== canvas && state === 'playing') {
+    pauseGame();
+  }
+});
+
+document.addEventListener('pointerlockerror', () => {
+  // One retry is scheduled by requestLock's rejection handler; if the
+  // browser also refuses via the error event while playing, fall back.
+  if (state === 'playing' && !lockRetryPending) enableFreeLook();
+});
+
+// Any user gesture may be needed to (re)start a suspended AudioContext
+// (Safari/iOS, or an 'interrupted' context after a phone call).
+document.addEventListener('pointerdown', () => audio.unlock());
+
 window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
   if (e.code === 'KeyM') {
     const muted = audio.toggleMute();
     hud.message(muted ? 'Sound muted' : 'Sound on', 1.5);
+  }
+  // Esc pauses via the pointerlockchange path when locked; these cover
+  // unlocked/fallback play where Esc reaches the page directly.
+  if ((e.code === 'Escape' || e.code === 'KeyP') && state === 'playing') {
+    pauseGame();
   }
   if (e.code === 'KeyR' && state === 'dead') {
     player.respawn();
@@ -229,7 +292,8 @@ const camDirTmp = new THREE.Vector3();
 
 function updateCamera(dt) {
   const m = input.consumeMouse();
-  camYaw -= m.dx * 0.0031;
+  // Wrap so camYaw never drifts multiple turns from atan2-bounded angles.
+  camYaw = wrapAngle(camYaw - m.dx * 0.0031);
   camPitch = clamp(camPitch + m.dy * 0.0027, -0.18, 1.25);
   camDist = clamp(camDist + input.consumeWheel() * 0.005, 3.5, 13);
 
@@ -291,7 +355,12 @@ function stepSim(dt) {
     if (victoryDelay <= 0) onVictory();
   }
 
-  if (player.dead && state === 'playing') onPlayerDeath();
+  if (player.dead && state === 'playing') {
+    // A trade-kill after the boss is already slain is still a won game —
+    // don't let a posthumous hit swallow the earned victory.
+    if (victoryDelay > 0) onVictory();
+    else onPlayerDeath();
+  }
 }
 
 // Debug/testing handle (also handy in the browser console for tinkering).

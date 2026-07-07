@@ -8,6 +8,47 @@ import { makeGlowSprite } from './fx.js';
 
 const XP = { goblin: 18, wisp: 26, boss: 300 };
 
+// Geometries are shared across all enemies of a type (never disposed);
+// materials that hit-flash are cloned per enemy and disposed on death.
+const GOBLIN_GEO = {
+  body: new THREE.SphereGeometry(0.42, 12, 10),
+  loin: new THREE.CylinderGeometry(0.4, 0.46, 0.22, 10),
+  head: new THREE.SphereGeometry(0.3, 12, 10),
+  ear: new THREE.ConeGeometry(0.09, 0.4, 5),
+  eye: new THREE.SphereGeometry(0.055, 6, 6),
+  leg: new THREE.CylinderGeometry(0.09, 0.11, 0.4, 6),
+  club: new THREE.CylinderGeometry(0.06, 0.13, 0.85, 6),
+};
+const GOBLIN_CLOTH_MAT = new THREE.MeshLambertMaterial({ color: 0x6b4a2e });
+const GOBLIN_EYE_MAT = new THREE.MeshStandardMaterial({
+  color: 0x200000,
+  emissive: 0xff3020,
+  emissiveIntensity: 1.6,
+});
+const WISP_GEO = new THREE.IcosahedronGeometry(0.26, 0);
+const BOLT_GEO = new THREE.SphereGeometry(0.14, 8, 6);
+const BOLT_MAT = new THREE.MeshBasicMaterial({ color: 0xd0a0ff });
+const ROCK_GEO = new THREE.DodecahedronGeometry(0.5, 0);
+const ROCK_MAT = new THREE.MeshLambertMaterial({ color: 0x5a564c });
+const BOSS_GEO = {
+  leg: new THREE.BoxGeometry(0.9, 1.7, 1.0),
+  body: new THREE.BoxGeometry(2.6, 2.4, 1.7),
+  shoulder: new THREE.DodecahedronGeometry(0.75, 0),
+  arm: (() => {
+    const g = new THREE.BoxGeometry(0.7, 2.2, 0.8);
+    g.translate(0, -1.1, 0);
+    return g;
+  })(),
+  head: new THREE.DodecahedronGeometry(0.65, 0),
+  core: new THREE.OctahedronGeometry(0.45, 0),
+};
+const BOSS_CORE_MAT = new THREE.MeshStandardMaterial({
+  color: 0x301000,
+  emissive: 0xff7020,
+  emissiveIntensity: 2.4,
+  roughness: 0.4,
+});
+
 export class Enemies {
   constructor(scene, world, fx, audio, rng) {
     this.scene = scene;
@@ -72,32 +113,30 @@ export class Enemies {
   _spawnGoblin(x, y, z) {
     const group = new THREE.Group();
     const skinMat = new THREE.MeshLambertMaterial({ color: 0x5e8c3a });
-    const clothMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2e });
-    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x200000, emissive: 0xff3020, emissiveIntensity: 1.6 });
 
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), skinMat);
+    const body = new THREE.Mesh(GOBLIN_GEO.body, skinMat);
     body.scale.set(1, 0.92, 0.9);
     body.position.y = 0.62;
     group.add(body);
-    const loin = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.22, 10), clothMat);
+    const loin = new THREE.Mesh(GOBLIN_GEO.loin, GOBLIN_CLOTH_MAT);
     loin.position.y = 0.42;
     group.add(loin);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), skinMat);
+    const head = new THREE.Mesh(GOBLIN_GEO.head, skinMat);
     head.position.y = 1.18;
     group.add(head);
     for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.4, 5), skinMat);
+      const ear = new THREE.Mesh(GOBLIN_GEO.ear, skinMat);
       ear.position.set(0.3 * s, 1.32, 0);
       ear.rotation.z = -s * (Math.PI / 2 - 0.5);
       group.add(ear);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
+      const eye = new THREE.Mesh(GOBLIN_GEO.eye, GOBLIN_EYE_MAT);
       eye.position.set(0.12 * s, 1.22, 0.26);
       group.add(eye);
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.4, 6), skinMat);
+      const leg = new THREE.Mesh(GOBLIN_GEO.leg, skinMat);
       leg.position.set(0.16 * s, 0.2, 0);
       group.add(leg);
     }
-    const club = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.13, 0.85, 6), clothMat);
+    const club = new THREE.Mesh(GOBLIN_GEO.club, GOBLIN_CLOTH_MAT);
     club.position.set(0.48, 0.75, 0.15);
     club.rotation.z = -0.5;
     group.add(club);
@@ -128,6 +167,7 @@ export class Enemies {
       dead: false,
       phase: this.rng() * Math.PI * 2,
       flashMats: [skinMat],
+      ownMats: [skinMat],
       xp: XP.goblin,
     };
     this.list.push(e);
@@ -142,7 +182,7 @@ export class Enemies {
       emissiveIntensity: 2.2,
       roughness: 0.3,
     });
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 0), coreMat);
+    const core = new THREE.Mesh(WISP_GEO, coreMat);
     core.position.y = 0;
     group.add(core);
     group.add(makeGlowSprite(0x9a5cff, 2.2));
@@ -167,6 +207,7 @@ export class Enemies {
       dead: false,
       phase: this.rng() * Math.PI * 2,
       flashMats: [coreMat],
+      ownMats: [coreMat],
       xp: XP.wisp,
     };
     this.list.push(e);
@@ -177,49 +218,40 @@ export class Enemies {
     const group = new THREE.Group();
     const rockMat = new THREE.MeshLambertMaterial({ color: 0x6e6a60 });
     const darkMat = new THREE.MeshLambertMaterial({ color: 0x4a463e });
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x301000,
-      emissive: 0xff7020,
-      emissiveIntensity: 2.4,
-      roughness: 0.4,
-    });
 
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.7, 1.0), darkMat);
+    const legL = new THREE.Mesh(BOSS_GEO.leg, darkMat);
     legL.position.set(-0.75, 0.85, 0);
     group.add(legL);
     const legR = legL.clone();
     legR.position.x = 0.75;
     group.add(legR);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.4, 1.7), rockMat);
+    const body = new THREE.Mesh(BOSS_GEO.body, rockMat);
     body.position.y = 2.9;
     group.add(body);
-    const shoulderL = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 0), rockMat);
+    const shoulderL = new THREE.Mesh(BOSS_GEO.shoulder, rockMat);
     shoulderL.position.set(-1.6, 3.9, 0);
     group.add(shoulderL);
     const shoulderR = shoulderL.clone();
     shoulderR.position.x = 1.6;
     group.add(shoulderR);
 
-    const armGeo = new THREE.BoxGeometry(0.7, 2.2, 0.8);
-    armGeo.translate(0, -1.1, 0);
     const armL = new THREE.Group();
     armL.position.set(-1.6, 3.9, 0);
-    armL.add(new THREE.Mesh(armGeo, darkMat));
+    armL.add(new THREE.Mesh(BOSS_GEO.arm, darkMat));
     group.add(armL);
     const armR = new THREE.Group();
     armR.position.set(1.6, 3.9, 0);
-    armR.add(new THREE.Mesh(armGeo, darkMat));
+    armR.add(new THREE.Mesh(BOSS_GEO.arm, darkMat));
     group.add(armR);
 
-    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 0), rockMat);
+    const head = new THREE.Mesh(BOSS_GEO.head, rockMat);
     head.position.y = 4.55;
     group.add(head);
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), coreMat);
+    const core = new THREE.Mesh(BOSS_GEO.core, BOSS_CORE_MAT);
     core.position.set(0, 2.9, 0.9);
     group.add(core);
-    const light = new THREE.PointLight(0xff7020, 30, 16, 2);
-    light.position.set(0, 2.9, 1.2);
-    group.add(light);
+    // Chest glow comes from the shared pool so the light count stays constant.
+    const light = this.fx.lightPool.acquire(0xff7020, 30, 16);
 
     group.traverse((o) => {
       if (o.isMesh) o.castShadow = true;
@@ -234,6 +266,7 @@ export class Enemies {
       armL,
       armR,
       core,
+      light,
       hp: 700,
       maxHp: 700,
       hitRadius: 2.3,
@@ -250,6 +283,7 @@ export class Enemies {
       dead: false,
       phase: 0,
       flashMats: [rockMat, darkMat],
+      ownMats: [rockMat, darkMat],
       xp: XP.boss,
     };
     this.list.push(e);
@@ -329,6 +363,20 @@ export class Enemies {
     e.dying = e.type === 'boss' ? 1.6 : 0.55;
     const at = e.group.position.clone().add(new THREE.Vector3(0, e.centerY, 0));
     if (e.type === 'boss') {
+      if (e.light) {
+        this.fx.lightPool.release(e.light);
+        e.light = null;
+      }
+      // The fight is won — clear anything still lethal in the air so a
+      // posthumous rock can't kill the player during the victory delay.
+      for (const r of this.rocks) {
+        this.scene.remove(r.mesh);
+      }
+      this.rocks.length = 0;
+      for (const b of this.bolts) {
+        this.scene.remove(b.group);
+      }
+      this.bolts.length = 0;
       this.fx.burst(at, 0xff7020, { count: 80, speed: 10, life: 1.2, gravity: 6 });
       this.fx.ring(e.group.position, 0xff7020, { maxRadius: 9, dur: 1.0 });
       this.fx.flash(at, 0xff7020, { intensity: 160, distance: 30, dur: 1.0 });
@@ -346,11 +394,7 @@ export class Enemies {
 
   _fireBolt(from, target) {
     const group = new THREE.Group();
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xd0a0ff })
-    );
-    group.add(core);
+    group.add(new THREE.Mesh(BOLT_GEO, BOLT_MAT));
     group.add(makeGlowSprite(0x9a5cff, 1.2));
     group.position.copy(from);
     this.scene.add(group);
@@ -360,10 +404,7 @@ export class Enemies {
   }
 
   _throwRock(from, targetPos) {
-    const rock = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.5, 0),
-      new THREE.MeshLambertMaterial({ color: 0x5a564c })
-    );
+    const rock = new THREE.Mesh(ROCK_GEO, ROCK_MAT);
     rock.castShadow = true;
     rock.position.copy(from);
     this.scene.add(rock);
@@ -407,6 +448,9 @@ export class Enemies {
         if (e.dying <= 0) {
           e.dead = true;
           this.scene.remove(e.group);
+          // Geometries are shared per enemy type; only the per-enemy
+          // (hit-flash) materials belong to this instance.
+          if (e.ownMats) for (const m of e.ownMats) m.dispose();
           this.list.splice(i, 1);
         }
         continue;
@@ -439,8 +483,14 @@ export class Enemies {
     const step = Math.min(speed * dt, d);
     const nx = e.group.position.x + (dx / d) * step;
     const nz = e.group.position.z + (dz / d) * step;
+    // Axis-separated like the player, so enemies slide along water edges
+    // instead of stalling when the straight line is blocked.
     if (!this.world.isBlocked(nx, nz)) {
       e.group.position.x = nx;
+      e.group.position.z = nz;
+    } else if (!this.world.isBlocked(nx, e.group.position.z)) {
+      e.group.position.x = nx;
+    } else if (!this.world.isBlocked(e.group.position.x, nz)) {
       e.group.position.z = nz;
     }
     e.group.rotation.y = angleLerp(e.group.rotation.y, Math.atan2(dx, dz), 1 - Math.pow(0.001, dt));
@@ -533,7 +583,9 @@ export class Enemies {
     }
     const nx = e.group.position.x + vx * e.speed * dt;
     const nz = e.group.position.z + vz * e.speed * dt;
-    if (Math.hypot(nx, nz) < 158) {
+    // Wisps float, but keeping them off deep water means the melee player can
+    // always reach them and their drops never sink out of reach.
+    if (!this.world.isBlocked(nx, nz)) {
       e.group.position.x = nx;
       e.group.position.z = nz;
     }
@@ -598,6 +650,11 @@ export class Enemies {
 
     e.group.position.y = this.world.getHeight(e.group.position.x, e.group.position.z);
     e.core.rotation.y += dt * 2.5;
+    if (e.light) {
+      // Pool lights live at scene level; follow the chest core.
+      e.light.position.copy(e.group.position);
+      e.light.position.y += 3.0;
+    }
   }
 
   _updateProjectiles(dt, player) {
@@ -636,9 +693,7 @@ export class Enemies {
         if (!player.dead && Math.hypot(g.x - pp.x, g.z - pp.z) < 3.2) {
           player.takeDamage(18, g);
         }
-        this.scene.remove(r.mesh);
-        r.mesh.geometry.dispose();
-        r.mesh.material.dispose();
+        this.scene.remove(r.mesh); // geometry/material are shared constants
         this.rocks.splice(i, 1);
       }
     }

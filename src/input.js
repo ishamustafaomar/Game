@@ -10,6 +10,9 @@ export class Input {
     this._dx = 0;
     this._dy = 0;
     this._wheel = 0;
+    // Set by main when pointer lock is unavailable: mouse-look uses raw
+    // mousemove deltas instead of requiring the lock.
+    this.freeLook = false;
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
@@ -26,7 +29,7 @@ export class Input {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement === this.dom) {
+      if (document.pointerLockElement === this.dom || this.freeLook) {
         this._dx += e.movementX;
         this._dy += e.movementY;
       }
